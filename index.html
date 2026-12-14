@@ -1,0 +1,221 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chess Arena</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101512;color:#f1f5f2;font-family:Arial,sans-serif;min-height:100vh;padding:25px}
+header{text-align:center;margin-bottom:24px}
+h1{margin:0;font-size:32px;color:#b8e0c2}
+header p{color:#9ba99f}
+.app{max-width:1000px;margin:auto;display:grid;grid-template-columns:minmax(280px,600px) minmax(220px,1fr);gap:24px;align-items:start}
+.board{display:grid;grid-template-columns:repeat(8,1fr);border:7px solid #252e29;border-radius:8px;overflow:hidden;aspect-ratio:1}
+.square{border:0;padding:0;display:flex;align-items:center;justify-content:center;position:relative;aspect-ratio:1;cursor:pointer;font-size:clamp(25px,5.5vw,56px);user-select:none}
+.light{background:#eeeed2}.dark{background:#769656}
+.square.selected{background:#f6f669}
+.square.last{box-shadow:inset 0 0 0 5px #cdd26a}
+.square.hint:after{content:"";width:25%;height:25%;border-radius:50%;background:#253c2c66;position:absolute}
+.square.capture:after{content:"";position:absolute;inset:4px;border:5px solid #253c2c88;border-radius:50%}
+.white-piece{color:#fff;text-shadow:1px 2px 3px #222,0 0 2px #222}
+.black-piece{color:#202820;text-shadow:0 1px 1px #fff8}
+.panel{background:#1b241e;border:1px solid #344139;border-radius:12px;padding:18px}
+.status{font-size:18px;font-weight:bold;margin-bottom:8px;color:#b8e0c2}
+.sub{color:#aab7ad;font-size:14px;margin-bottom:18px}
+button.action{background:#344b3b;color:white;border:0;border-radius:7px;padding:11px 14px;margin:4px 3px 4px 0;cursor:pointer;font-weight:bold}
+button.action:hover{background:#49694f}
+.moves{height:260px;overflow:auto;background:#111813;padding:10px;border-radius:8px;font-family:monospace;color:#d5dfd7;line-height:1.8}
+.note{font-size:12px;color:#9eaaa1;margin-top:15px}
+#message{margin-top:12px;color:#f3d58b;font-weight:bold}
+@media(max-width:720px){body{padding:12px}.app{grid-template-columns:1fr}.panel{order:2}.square{font-size:clamp(25px,10vw,52px)}}
+</style>
+</head>
+<body>
+<header>
+<h1>♟ CHESS ARENA</h1>
+<p>Local multiplayer · Two players · One board</p>
+</header>
+
+<main class="app">
+<section>
+<div class="board" id="board"></div>
+<div class="note">White moves first. Drag pieces or click a piece and then its destination.</div>
+</section>
+
+<aside class="panel">
+<div class="status" id="status">White to move</div>
+<div class="sub" id="sub">Game in progress</div>
+<button class="action" onclick="newGame()">New Game</button>
+<button class="action" onclick="undoMove()">Undo</button>
+<button class="action" onclick="flipBoard()">Flip Board</button>
+<h3>Move History</h3>
+<div class="moves" id="moves">No moves yet.</div>
+<div id="message"></div>
+</aside>
+</main>
+
+<script>
+const game = new Chess();
+const boardEl = document.getElementById("board");
+const statusEl = document.getElementById("status");
+const subEl = document.getElementById("sub");
+const movesEl = document.getElementById("moves");
+const messageEl = document.getElementById("message");
+
+const symbols = {
+ w:{k:"♔",q:"♕",r:"♖",b:"♗",n:"♘",p:"♙"},
+ b:{k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"}
+};
+
+let selected = null;
+let legalTargets = [];
+let flipped = false;
+let lastMove = null;
+let draggedFrom = null;
+
+function render(){
+ boardEl.innerHTML = "";
+ const files = flipped ? "hgfedcba" : "abcdefgh";
+ const ranks = flipped ? "12345678" : "87654321";
+
+ for(const rank of ranks){
+  for(const file of files){
+   const square = file + rank;
+   const piece = game.get(square);
+   const cell = document.createElement("button");
+   cell.type = "button";
+   cell.className = "square " + ((files.indexOf(file)+ranks.indexOf(rank))%2===0 ? "light":"dark");
+   cell.dataset.square = square;
+   cell.setAttribute("aria-label",square);
+
+   if(lastMove && (lastMove.from===square || lastMove.to===square)) cell.classList.add("last");
+   if(selected===square) cell.classList.add("selected");
+   if(legalTargets.includes(square)) cell.classList.add(piece?"capture":"hint");
+
+   if(piece){
+    const span = document.createElement("span");
+    span.textContent = symbols[piece.color][piece.type];
+    span.className = piece.color==="w"?"white-piece":"black-piece";
+    cell.appendChild(span);
+    cell.draggable = true;
+    cell.addEventListener("dragstart",e=>{
+     if(piece.color!==game.turn() || game.game_over()){e.preventDefault();return}
+     draggedFrom=square;
+     selected=square;
+     legalTargets=game.moves({square:square,verbose:true}).map(m=>m.to);
+     e.dataTransfer.setData("text/plain",square);
+     setTimeout(render,0);
+    });
+   }
+
+   cell.addEventListener("dragover",e=>e.preventDefault());
+   cell.addEventListener("drop",e=>{
+    e.preventDefault();
+    const from=e.dataTransfer.getData("text/plain") || draggedFrom;
+    if(from) makeMove(from,square);
+    draggedFrom=null;
+   });
+   cell.addEventListener("click",()=>handleClick(square));
+   boardEl.appendChild(cell);
+  }
+ }
+ updateInfo();
+}
+
+function handleClick(square){
+ if(game.game_over()) return;
+ const piece=game.get(square);
+
+ if(selected && legalTargets.includes(square)){
+  makeMove(selected,square);
+  return;
+ }
+
+ if(piece && piece.color===game.turn()){
+  selected=square;
+  legalTargets=game.moves({square:square,verbose:true}).map(m=>m.to);
+  messageEl.textContent="";
+ }else{
+  selected=null;
+  legalTargets=[];
+ }
+ render();
+}
+
+function makeMove(from,to){
+ if(!from || !to || game.game_over()) return;
+ let move=null;
+ const piece=game.get(from);
+
+ if(piece && piece.type==="p" && (to[1]==="1" || to[1]==="8")){
+  let choice=prompt("Promote pawn to: queen, rook, bishop, or knight?","queen");
+  choice=(choice||"queen").toLowerCase();
+  if(!["queen","rook","bishop","knight"].includes(choice)) choice="queen";
+  const map={queen:"q",rook:"r",bishop:"b",knight:"n"};
+  move=game.move({from,to,promotion:map[choice]});
+ }else{
+  move=game.move({from,to});
+ }
+
+ selected=null;
+ legalTargets=[];
+ if(move){
+  lastMove={from:move.from,to:move.to};
+  messageEl.textContent="";
+ }else{
+  messageEl.textContent="Illegal move!";
+ }
+ render();
+}
+
+function updateInfo(){
+ if(game.in_checkmate()){
+  statusEl.textContent="CHECKMATE!";
+  subEl.textContent=(game.turn()==="w"?"Black":"White")+" wins!";
+ }else if(game.in_stalemate()){
+  statusEl.textContent="STALEMATE";
+  subEl.textContent="Draw game.";
+ }else if(game.in_draw()){
+  statusEl.textContent="DRAW";
+  subEl.textContent="The game is drawn.";
+ }else{
+  statusEl.textContent=(game.turn()==="w"?"White":"Black")+" to move";
+  subEl.textContent=game.in_check()?"CHECK!":"Game in progress";
+ }
+ const history=game.history();
+ if(!history.length){movesEl.textContent="No moves yet.";return}
+ let output="";
+ for(let i=0;i<history.length;i+=2){
+  output+=(Math.floor(i/2)+1)+". "+history[i]+"   "+(history[i+1]||"")+"\n";
+ }
+ movesEl.textContent=output;
+ movesEl.scrollTop=movesEl.scrollHeight;
+}
+
+function newGame(){
+ game.reset();
+ selected=null;legalTargets=[];lastMove=null;draggedFrom=null;
+ messageEl.textContent="";
+ render();
+}
+function undoMove(){
+ const move=game.undo();
+ if(move){
+  const history=game.history({verbose:true});
+  const previous=history[history.length-1];
+  lastMove=previous?{from:previous.from,to:previous.to}:null;
+ }
+ selected=null;legalTargets=[];messageEl.textContent="";
+ render();
+}
+function flipBoard(){
+ flipped=!flipped;
+ render();
+}
+render();
+</script>
+</body>
+</html>
