@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,7 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Chess Arena</title>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js">
+/* Cursor glow and soft follow effect (desktop pointer only) */
+(function(){
+ const glow=document.getElementById("cursorGlow"),dot=document.getElementById("cursorDot");
+ if(!glow||!dot||!window.matchMedia("(hover: hover) and (pointer: fine)").matches)return;
+ let shown=false;
+ window.addEventListener("pointermove",e=>{
+   glow.style.left=e.clientX+"px";glow.style.top=e.clientY+"px";
+   dot.style.left=e.clientX+"px";dot.style.top=e.clientY+"px";
+   if(!shown){glow.style.opacity="1";dot.style.opacity="1";shown=true;}
+ });
+ document.addEventListener("pointerleave",()=>{glow.style.opacity="0";dot.style.opacity="0";shown=false;});
+})();
+
+</script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
@@ -87,12 +100,39 @@ header{display:flex;align-items:center;justify-content:space-between;padding:16p
 .modal{background:#1d2b22;border:1px solid #526b50;border-radius:18px;padding:28px;width:min(390px,100%);text-align:center;box-shadow:0 20px 70px #0009}
 .modal p{color:var(--muted)}
 .modal .big-btn{margin:5px}
+
+/* Smooth interface transitions */
+.home, #game { animation: pageEnter .42s cubic-bezier(.2,.75,.25,1) both; }
+.page-enter { animation: pageEnter .42s cubic-bezier(.2,.75,.25,1) both; }
+@keyframes pageEnter {
+  from { opacity:0; transform:translateY(12px) scale(.992); filter:blur(3px); }
+  to { opacity:1; transform:translateY(0) scale(1); filter:blur(0); }
+}
+.big-btn,.control-btn,.header-btn { transition:transform .18s ease,filter .18s ease,box-shadow .18s ease; }
+.big-btn:hover,.control-btn:hover,.header-btn:hover { transform:translateY(-2px); filter:brightness(1.12); box-shadow:0 7px 20px #0003; }
+.big-btn:active,.control-btn:active,.header-btn:active { transform:translateY(0) scale(.98); }
+.square { touch-action:none; }
+.piece { transition:filter .18s ease; }
+.square:has(.piece):hover .piece { filter:drop-shadow(0 4px 3px #0006) brightness(1.04); }
+.online-room-card { background:linear-gradient(135deg,#263b2c,#17241c);border:1px solid #536d4b;border-radius:12px;padding:13px;margin-bottom:15px; }
+.online-room-card .room-code { font-size:25px;padding:8px 0;letter-spacing:5px; }
+.room-status { color:var(--muted);font-size:12px;margin:5px 0 9px; }
+.room-copy { width:100%;border:0;border-radius:8px;padding:10px;background:var(--accent);color:#172116;font-weight:800; }
+.premove-note { color:#d4b5ff!important; }
+#cursorGlow,#cursorDot { position:fixed;left:0;top:0;pointer-events:none;z-index:9999;opacity:0; }
+#cursorGlow { width:190px;height:190px;border-radius:50%;background:radial-gradient(circle,#b8d87922 0%,#b8d8790d 38%,transparent 72%);transform:translate(-50%,-50%);transition:opacity .2s ease; }
+#cursorDot { width:7px;height:7px;border-radius:50%;background:#d8f5a2;box-shadow:0 0 12px 3px #b8d87988;transform:translate(-50%,-50%);transition:opacity .2s ease; }
+.drag-ghost { position:fixed;z-index:9998;width:64px;height:64px;object-fit:contain;pointer-events:none;filter:drop-shadow(0 7px 5px #0008);transform:translate(-50%,-50%); }
+.premove-square { box-shadow:inset 0 0 0 4px #c9a5ff!important; }
+@media (hover:none),(pointer:coarse) { #cursorGlow,#cursorDot { display:none; } }
+
 @media(max-width:850px){.game-layout{grid-template-columns:1fr;max-width:680px}.board-frame{width:min(100%,min(650px,calc(100vw - 36px)))}.sidebar{width:100%}}
 @media(max-width:430px){header{padding:13px}.game-layout{padding:12px;gap:15px}.board-frame{border-width:4px}.sidebar{padding:12px}.controls{grid-template-columns:repeat(2,1fr)}.home-card{padding:25px}}
 </style>
 </head>
 
 <body>
+<div id="cursorGlow"></div><div id="cursorDot"></div>
 
 <section class="home" id="home">
 <div class="home-card">
@@ -147,6 +187,12 @@ header{display:flex;align-items:center;justify-content:space-between;padding:16p
 <div class="board-hint">Click a piece and its destination, or drag and drop.</div>
 </div>
 <aside class="sidebar">
+<div class="online-room-card hidden" id="gameRoomCard">
+  <div class="capture-title">🌐 Room code</div>
+  <div class="room-code" id="gameRoomCode">--------</div>
+  <button class="room-copy" onclick="copyGameRoomCode()">Copy code</button>
+  <div class="room-status" id="gameRoomStatus">Waiting for opponent...</div>
+</div>
 <div class="status-box">
 <div class="status-main" id="statusMain">White to move</div>
 <div class="status-sub" id="statusSub">Game in progress</div>
@@ -215,8 +261,16 @@ let engine=null,engineReady=false,engineStartedAt=0,enginePending=false;
 /* ONLINE VARIABLES */
 let onlineRoomCode=null,onlineRole=null,onlineRoomRef=null,onlineListener=null;
 let onlineRoomData=null,onlineMoveList=[],onlineBusy=false;
+let queuedPremove=null, lastRenderedPly=0, dragFrom=null, dragMoved=false, dragGhost=null, suppressNextClick=false;
 
+function animatePage(el){
+ if(!el)return;
+ el.classList.remove("page-enter");
+ void el.offsetWidth;
+ el.classList.add("page-enter");
+}
 function showSetup(which){
+animatePage(document.getElementById("setup"));
 pendingMode=which;
 document.getElementById("onlinePanel").classList.add("hidden");
 document.getElementById("setup").classList.remove("hidden");
@@ -225,6 +279,7 @@ document.getElementById("difficultyBox").classList.toggle("hidden",which==="stoc
 }
 
 function showOnlinePanel(){
+animatePage(document.getElementById("onlinePanel"));
 document.getElementById("setup").classList.add("hidden");
 document.getElementById("onlinePanel").classList.remove("hidden");
 }
@@ -316,6 +371,15 @@ onlineMessage("Room code copied!");
 onlineMessage("Your room code is "+onlineRoomCode);
 }
 }
+async function copyGameRoomCode(){
+ if(!onlineRoomCode)return;
+ try{
+  await navigator.clipboard.writeText(onlineRoomCode);
+  document.getElementById("gameRoomStatus").textContent="Room code copied!";
+ }catch(e){
+  document.getElementById("gameRoomStatus").textContent="Code: "+onlineRoomCode;
+ }
+}
 
 function startOnlineGame(){
 clearTimeout(aiTimer);
@@ -324,6 +388,8 @@ mode="online";
 humanColor=onlineRole==="host"?"w":"b";
 aiColor=humanColor==="w"?"b":"w";
 game=new Chess();
+queuedPremove=null;
+lastRenderedPly=0;
 flipped=false;
 selected=null;
 legalTargets=[];
@@ -335,7 +401,11 @@ onlineMoveList=[];
 onlineBusy=false;
 document.getElementById("home").classList.add("hidden");
 document.getElementById("game").classList.remove("hidden");
+animatePage(document.getElementById("game"));
 document.getElementById("gameOver").classList.add("hidden");
+document.getElementById("gameRoomCard").classList.remove("hidden");
+document.getElementById("gameRoomCode").textContent=onlineRoomCode;
+document.getElementById("gameRoomStatus").textContent="Waiting for opponent...";
 document.getElementById("modeLabel").textContent="Online 2 Player";
 document.getElementById("playerInfo").textContent="You are "+(humanColor==="w"?"White":"Black")+" · Room "+onlineRoomCode;
 document.getElementById("difficultyNote").textContent="Online match · Share your room code with your friend.";
@@ -384,6 +454,7 @@ gameFinished=false;
 document.getElementById("gameOver").classList.add("hidden");
 render();
 checkGameOver();
+if(!gameFinished&&mode==="online"&&game.turn()===humanColor)executeQueuedPremove();
 }
 
 function updateOnlineStatus(){
@@ -393,9 +464,11 @@ const info=document.getElementById("playerInfo");
 if(!ready){
 info.textContent="You are "+(humanColor==="w"?"White":"Black")+" · Waiting for your friend...";
 document.getElementById("statusSub").textContent="Waiting for opponent to join...";
+document.getElementById("gameRoomStatus").textContent="Waiting for opponent...";
 }else{
 info.textContent="You are "+(humanColor==="w"?"White":"Black")+" · Friend connected";
 document.getElementById("statusSub").textContent=game.in_check()?"Check!":"Connected · Room "+onlineRoomCode;
+document.getElementById("gameRoomStatus").textContent="🟢 Opponent connected";
 }
 if(game.turn()!==humanColor&&ready&&!gameFinished){
 document.getElementById("statusMain").textContent="Opponent's turn";
@@ -429,6 +502,9 @@ onlineMessage("Connection problem. Move could not be sent.");
 
 function detachOnline(){
 if(onlineListener&&onlineRoomRef)onlineRoomRef.off("value",onlineListener);
+const roomCard=document.getElementById("gameRoomCard");
+if(roomCard)roomCard.classList.add("hidden");
+queuedPremove=null;
 onlineListener=null;
 onlineRoomRef=null;
 onlineRoomCode=null;
@@ -453,6 +529,8 @@ humanColor=document.getElementById("color").value;
 aiColor=humanColor==="w"?"b":"w";
 difficulty=Number(document.getElementById("difficulty").value);
 game=new Chess();
+queuedPremove=null;
+lastRenderedPly=0;
 flipped=false;
 selected=null;
 legalTargets=[];
@@ -462,7 +540,9 @@ aiThinking=false;
 gameFinished=false;
 document.getElementById("home").classList.add("hidden");
 document.getElementById("game").classList.remove("hidden");
+animatePage(document.getElementById("game"));
 document.getElementById("gameOver").classList.add("hidden");
+document.getElementById("gameRoomCard").classList.add("hidden");
 document.getElementById("modeLabel").textContent=
 mode==="coop"?"Local 2 Player":mode==="stockfish"?"Playing vs ChatGPT":"Playing vs AI";
 document.getElementById("playerInfo").textContent=mode==="coop"?"Both sides are human":"You: "+(humanColor==="w"?"White":"Black")+" · Opponent: "+(aiColor==="w"?"White":"Black");
@@ -481,6 +561,7 @@ aiThinking=false;
 detachOnline();
 document.getElementById("game").classList.add("hidden");
 document.getElementById("home").classList.remove("hidden");
+animatePage(document.getElementById("home"));
 document.getElementById("gameOver").classList.add("hidden");
 }
 
@@ -488,50 +569,71 @@ function flipBoard(){flipped=!flipped;render()}
 function pieceURL(color,type){return PIECE_URL+pieceFile[color][type]+".svg"}
 
 function render(){
-const board=document.getElementById("board");
-board.innerHTML="";
-const position=game.board();
-for(let row=0;row<8;row++)for(let col=0;col<8;col++){
-const br=flipped?7-row:row,file=flipped?7-col:col;
-const square="abcdefgh"[file]+(8-br),piece=position[br][file];
-const cell=document.createElement("button");
-cell.className="square "+((row+col)%2===0?"light":"dark");
-cell.dataset.square=square;
-if(selected===square)cell.classList.add("selected");
-if(lastMove&&(lastMove.from===square||lastMove.to===square))cell.classList.add("last");
-if(piece){
-const img=document.createElement("img");
-img.className="piece";
-img.src=pieceURL(piece.color,piece.type);
-img.alt=piece.color+" "+piece.type;
-img.draggable=true;
-img.addEventListener("dragstart",e=>{
-if(!canHumanMove()||piece.color!==game.turn()){e.preventDefault();return}
-selectSquare(square);
-e.dataTransfer.setData("text/plain",square);
-});
-cell.appendChild(img);
+ const board=document.getElementById("board");
+ const oldPly=lastRenderedPly;
+ const newPly=game.history().length;
+ let movingSourceRect=null;
+ if(newPly>oldPly&&lastMove){
+   const oldSource=board.querySelector('.square[data-square="'+lastMove.from+'"] .piece');
+   if(oldSource)movingSourceRect=oldSource.getBoundingClientRect();
+ }
+ board.innerHTML="";
+ const position=game.board();
+ for(let row=0;row<8;row++)for(let col=0;col<8;col++){
+  const br=flipped?7-row:row,file=flipped?7-col:col;
+  const square="abcdefgh"[file]+(8-br),piece=position[br][file];
+  const cell=document.createElement("button");
+  cell.className="square "+((row+col)%2===0?"light":"dark");
+  cell.dataset.square=square;
+  if(selected===square)cell.classList.add("selected");
+  if(queuedPremove&&(queuedPremove.from===square||queuedPremove.to===square))cell.classList.add("premove-square");
+  if(lastMove&&(lastMove.from===square||lastMove.to===square))cell.classList.add("last");
+  if(piece){
+   const img=document.createElement("img");
+   img.className="piece";
+   img.src=pieceURL(piece.color,piece.type);
+   img.alt=piece.color+" "+piece.type;
+   img.draggable=false;
+   cell.appendChild(img);
+  }
+  if(legalTargets.includes(square)){
+   const mark=document.createElement("span");
+   mark.className=piece?"capture-dot":"dot";
+   cell.appendChild(mark);
+  }
+  if(game.in_check()&&piece&&piece.type==="k"&&piece.color===game.turn())cell.classList.add("check");
+  if(col===0){const c=document.createElement("span");c.className="coord rank";c.textContent=String(8-br);cell.appendChild(c)}
+  if(row===7){const c=document.createElement("span");c.className="coord file";c.textContent="abcdefgh"[file];cell.appendChild(c)}
+  cell.addEventListener("click",()=>{
+    if(suppressNextClick){suppressNextClick=false;return;}
+    handleSquare(square);
+  });
+  cell.addEventListener("pointerdown",e=>beginPieceDrag(e,square));
+  board.appendChild(cell);
+ }
+ lastRenderedPly=newPly;
+ if(movingSourceRect&&newPly>oldPly){
+   const target=board.querySelector('.square[data-square="'+lastMove.to+'"] .piece');
+   if(target){
+     const toRect=target.getBoundingClientRect();
+     const dx=movingSourceRect.left-toRect.left;
+     const dy=movingSourceRect.top-toRect.top;
+     target.style.transition="none";
+     target.style.transform="translate("+dx+"px,"+dy+"px) scale(1.04)";
+     target.style.opacity="0.92";
+     requestAnimationFrame(()=>requestAnimationFrame(()=>{
+       target.style.transition="transform 260ms cubic-bezier(.2,.8,.2,1),opacity 180ms ease";
+       target.style.transform="translate(0,0) scale(1)";
+       target.style.opacity="1";
+     }));
+   }
+ }
+ updateInfo();
+ updateCaptured();
+ updateHistory();
+ document.getElementById("undoBtn").disabled=mode==="online"||game.history().length===0;
+ document.getElementById("redoBtn").disabled=mode==="online"||redoStack.length===0;
 }
-if(legalTargets.includes(square)){
-const mark=document.createElement("span");
-mark.className=piece?"capture-dot":"dot";
-cell.appendChild(mark);
-}
-if(game.in_check()&&piece&&piece.type==="k"&&piece.color===game.turn())cell.classList.add("check");
-if(col===0){const c=document.createElement("span");c.className="coord rank";c.textContent=String(8-br);cell.appendChild(c)}
-if(row===7){const c=document.createElement("span");c.className="coord file";c.textContent="abcdefgh"[file];cell.appendChild(c)}
-cell.addEventListener("click",()=>handleSquare(square));
-cell.addEventListener("dragover",e=>e.preventDefault());
-cell.addEventListener("drop",e=>{e.preventDefault();const from=e.dataTransfer.getData("text/plain");if(from)attemptMove(from,square)});
-board.appendChild(cell);
-}
-updateInfo();
-updateCaptured();
-updateHistory();
-document.getElementById("undoBtn").disabled=mode==="online"||game.history().length===0;
-document.getElementById("redoBtn").disabled=mode==="online"||redoStack.length===0;
-}
-
 function canHumanMove(){
 if(gameFinished||aiThinking)return false;
 if(mode==="coop")return true;
@@ -539,22 +641,104 @@ if(mode==="online")return !!(onlineRoomData&&onlineRoomData.guestUid)&&game.turn
 return game.turn()===humanColor;
 }
 
+function canQueuePremove(){
+ return mode!=="coop"&&!gameFinished&&game.turn()!==humanColor;
+}
 function selectSquare(square){
-const p=game.get(square);
-if(!p||p.color!==game.turn()||!canHumanMove()){selected=null;legalTargets=[];render();return}
-selected=square;
-legalTargets=game.moves({square,verbose:true}).map(m=>m.to);
-render();
+ const p=game.get(square);
+ if(!p){selected=null;legalTargets=[];render();return}
+ if(canHumanMove()&&p.color===game.turn()){
+   selected=square;
+   legalTargets=game.moves({square,verbose:true}).map(m=>m.to);
+   render();return;
+ }
+ if(canQueuePremove()&&p.color===humanColor){
+   selected=square;
+   legalTargets=[];
+   render();
+   document.getElementById("statusSub").textContent="Premove: choose where this piece should go.";
+   return;
+ }
+ selected=null;legalTargets=[];render();
+}
+function handleSquare(square){
+ if(selected&&canQueuePremove()){
+   const targetPiece=game.get(square);
+   if(targetPiece&&targetPiece.color===humanColor){selectSquare(square);return;}
+   queuedPremove={from:selected,to:square,promotion:"q"};
+   selected=null;legalTargets=[];
+   render();
+   document.getElementById("statusSub").textContent="Premove queued. It will play automatically if legal.";
+   return;
+ }
+ if(!canHumanMove()){
+   const p=game.get(square);
+   if(p&&p.color===humanColor&&canQueuePremove())selectSquare(square);
+   return;
+ }
+ const p=game.get(square);
+ if(selected&&legalTargets.includes(square)){attemptMove(selected,square);return}
+ if(p&&p.color===game.turn()){selectSquare(square);return}
+ selected=null;legalTargets=[];
+ render();
+}
+function executeQueuedPremove(){
+ if(!queuedPremove||gameFinished||game.turn()!==humanColor)return;
+ const q=queuedPremove;
+ const legal=game.moves({verbose:true}).find(m=>m.from===q.from&&m.to===q.to);
+ queuedPremove=null;
+ if(legal){
+   makeMove(legal.from,legal.to,legal.promotion||"q");
+ }else{
+   selected=null;legalTargets=[];
+   render();
+   const sub=document.getElementById("statusSub");
+   if(sub)sub.textContent="Your premove was no longer legal.";
+ }
 }
 
-function handleSquare(square){
-if(!canHumanMove())return;
-const p=game.get(square);
-if(selected&&legalTargets.includes(square)){attemptMove(selected,square);return}
-if(p&&p.color===game.turn()){selectSquare(square);return}
-selected=null;legalTargets=[];
-render();
+function beginPieceDrag(e,square){
+ if(e.button!==undefined&&e.button!==0)return;
+ const piece=game.get(square);
+ const allowed=(canHumanMove()&&piece&&piece.color===game.turn())||(canQueuePremove()&&piece&&piece.color===humanColor);
+ if(!allowed)return;
+ dragFrom=square;dragMoved=false;
+ window.__chessDragStart={x:e.clientX,y:e.clientY};
 }
+window.addEventListener("pointermove",e=>{
+ if(!dragFrom||!window.__chessDragStart)return;
+ const dx=e.clientX-window.__chessDragStart.x,dy=e.clientY-window.__chessDragStart.y;
+ if(!dragMoved&&Math.hypot(dx,dy)>7){
+   dragMoved=true;
+   const p=game.get(dragFrom);
+   if(p){
+     dragGhost=document.createElement("img");
+     dragGhost.className="drag-ghost";
+     dragGhost.src=pieceURL(p.color,p.type);
+     document.body.appendChild(dragGhost);
+   }
+ }
+ if(dragGhost){dragGhost.style.left=e.clientX+"px";dragGhost.style.top=e.clientY+"px";}
+});
+window.addEventListener("pointerup",e=>{
+ if(!dragFrom)return;
+ const from=dragFrom,wasDrag=dragMoved;
+ dragFrom=null;window.__chessDragStart=null;dragMoved=false;
+ if(dragGhost){dragGhost.remove();dragGhost=null;}
+ if(!wasDrag)return;
+ suppressNextClick=true;
+ const target=document.elementFromPoint(e.clientX,e.clientY);
+ const cell=target&&target.closest?target.closest(".square[data-square]"):null;
+ if(!cell)return;
+ const to=cell.dataset.square;
+ if(canHumanMove())attemptMove(from,to);
+ else if(canQueuePremove()){
+   queuedPremove={from,to,promotion:"q"};
+   selected=null;legalTargets=[];
+   render();
+   document.getElementById("statusSub").textContent="Premove queued. It will play automatically if legal.";
+ }
+});
 
 function attemptMove(from,to){
 if(!canHumanMove())return;
@@ -754,6 +938,7 @@ chooseAI();
 aiThinking=false;
 render();
 checkGameOver();
+if(!gameFinished)executeQueuedPremove();
 },3500+Math.random()*1500);
 }
 
@@ -779,6 +964,7 @@ enginePending=false;
 if(result)lastMove={from:result.from,to:result.to};
 render();
 checkGameOver();
+if(!gameFinished)executeQueuedPremove();
 },wait);
 }
 };
