@@ -783,15 +783,26 @@ window.addEventListener("pointerup",e=>{
 });
 
 function attemptMove(from,to){
-if(!canHumanMove())return;
-const p=game.get(from);
-if(!p||p.color!==game.turn())return;
-let promotion="q";
-if(p.type==="p"&&(to[1]==="8"||to[1]==="1")){
-const choice=prompt("Promote to: q (queen), r (rook), b (bishop), n (knight)","q");
-promotion=["q","r","b","n"].includes((choice||"q").toLowerCase())?(choice||"q").toLowerCase():"q";
-}
-makeMove(from,to,promotion);
+  if(!canHumanMove())return;
+  const piece=game.get(from);
+  if(!piece||piece.color!==game.turn())return;
+
+  // Validate the complete move BEFORE asking about promotion.
+  // chess.js only marks a move as a promotion when it is genuinely legal.
+  const legalMove=game.moves({square:from,verbose:true}).find(move=>move.to===to);
+  if(!legalMove)return;
+
+  let promotion="q";
+  if(legalMove.promotion){
+    const choice=prompt(
+      "Promote to: q (queen), r (rook), b (bishop), n (knight)",
+      "q"
+    );
+    if(choice===null)return;
+    const selectedPiece=choice.trim().toLowerCase();
+    promotion=["q","r","b","n"].includes(selectedPiece)?selectedPiece:"q";
+  }
+  makeMove(from,to,promotion);
 }
 
 function makeMove(from,to,promotion="q"){
