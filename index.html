@@ -126,6 +126,23 @@ header{display:flex;align-items:center;justify-content:space-between;padding:16p
 .premove-square { box-shadow:inset 0 0 0 4px #c9a5ff!important; }
 @media (hover:none),(pointer:coarse) { #cursorGlow,#cursorDot { display:none; } }
 
+/* Premium glassmorphism panels */
+.home-card,.sidebar,.setup,.online-panel,.status-box,.capture-box,.history,.modal,.online-room-card{
+ background:rgba(23,36,28,.62);
+ border:1px solid rgba(220,245,218,.16);
+ box-shadow:0 18px 55px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.08);
+ backdrop-filter:blur(18px) saturate(145%);
+ -webkit-backdrop-filter:blur(18px) saturate(145%);
+}
+.home-card{background:rgba(27,40,33,.66);border-color:rgba(220,245,218,.2)}
+.setup,.online-panel,.status-box,.capture-box,.history{background:rgba(8,19,13,.38)}
+.online-room-card{background:linear-gradient(135deg,rgba(57,85,62,.62),rgba(18,34,25,.58))}
+.board-frame{border-color:rgba(218,242,213,.24);box-shadow:0 22px 60px rgba(0,0,0,.42),0 0 0 1px rgba(255,255,255,.06)}
+.big-btn,.control-btn,.header-btn,.room-copy{box-shadow:0 5px 18px rgba(0,0,0,.16)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ .home-card,.sidebar,.setup,.online-panel,.status-box,.capture-box,.history,.modal,.online-room-card{background:#1b2821}
+}
+
 @media(max-width:850px){.game-layout{grid-template-columns:1fr;max-width:680px}.board-frame{width:min(100%,min(650px,calc(100vw - 36px)))}.sidebar{width:100%}}
 @media(max-width:430px){header{padding:13px}.game-layout{padding:12px;gap:15px}.board-frame{border-width:4px}.sidebar{padding:12px}.controls{grid-template-columns:repeat(2,1fr)}.home-card{padding:25px}}
 </style>
@@ -165,7 +182,7 @@ header{display:flex;align-items:center;justify-content:space-between;padding:16p
 <div style="text-align:center;margin:17px 0;color:var(--muted)">— OR JOIN A ROOM —</div>
 <input id="joinCode" maxlength="8" placeholder="ENTER ROOM CODE">
 <button class="big-btn secondary-btn" onclick="joinOnlineRoom()">Join Room</button>
-<div class="online-message" id="onlineMessage">Connecting to Firebase...</div>
+<div class="online-message" id="onlineMessage">Yooooo</div>
 <div id="createdRoom" class="hidden">
 <p>Your room code:</p>
 <div class="room-code" id="roomCodeDisplay"></div>
@@ -566,7 +583,7 @@ document.getElementById("modeLabel").textContent=
 mode==="coop"?"Local 2 Player":mode==="stockfish"?"Playing vs ChatGPT":"Playing vs AI";
 document.getElementById("playerInfo").textContent=mode==="coop"?"Both sides are human":"You: "+(humanColor==="w"?"White":"Black")+" · Opponent: "+(aiColor==="w"?"White":"Black");
 document.getElementById("difficultyNote").textContent=
-mode==="stockfish"?"Stockfish engine · Strongest configured strength · 5-second minimum move delay.":
+mode==="stockfish"?"Stockfish engine · Strongest configured strength · 2.5-second minimum move delay.":
 mode==="ai"?"AI difficulty: "+["","Easy","Medium","Hard"][difficulty]:"Two players on the same device.";
 render();
 if(mode==="stockfish")startEngine();
@@ -584,11 +601,17 @@ animatePage(document.getElementById("home"));
 document.getElementById("gameOver").classList.add("hidden");
 }
 
+function boardIsFlipped(){
+ const autoFlip = mode === "coop" ? game.turn() === "b" :
+                  mode === "online" ? onlineRole === "guest" : humanColor === "b";
+ return autoFlip !== flipped;
+}
 function flipBoard(){flipped=!flipped;render()}
 function pieceURL(color,type){return PIECE_URL+pieceFile[color][type]+".svg"}
 
 function render(){
  const board=document.getElementById("board");
+ const boardFlipped=boardIsFlipped();
  const oldPly=lastRenderedPly;
  const newPly=game.history().length;
  let movingSourceRect=null;
@@ -599,7 +622,7 @@ function render(){
  board.innerHTML="";
  const position=game.board();
  for(let row=0;row<8;row++)for(let col=0;col<8;col++){
-  const br=flipped?7-row:row,file=flipped?7-col:col;
+  const br=boardFlipped?7-row:row,file=boardFlipped?7-col:col;
   const square="abcdefgh"[file]+(8-br),piece=position[br][file];
   const cell=document.createElement("button");
   cell.className="square "+((row+col)%2===0?"light":"dark");
@@ -974,7 +997,7 @@ if(game.turn()===aiColor&&!gameFinished)requestEngineMove();
 if(line.startsWith("bestmove")){
 const move=line.split(/\s+/)[1];
 if(!move||move==="(none)")return;
-const wait=Math.max(0,5000-(Date.now()-engineStartedAt));
+const wait=Math.max(0,2500-(Date.now()-engineStartedAt));
 setTimeout(()=>{
 if(!engine||gameFinished)return;
 const result=game.move({from:move.slice(0,2),to:move.slice(2,4),promotion:move[4]||"q"});
