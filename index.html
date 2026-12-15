@@ -96,6 +96,19 @@ header{display:flex;align-items:center;justify-content:space-between;padding:16p
 .control-btn{border:0;border-radius:9px;padding:11px 4px;background:#304638;color:white;font-weight:bold}
 .control-btn:disabled{opacity:.35;cursor:not-allowed}
 .difficulty-note{font-size:11px;color:var(--muted);margin-top:12px}
+.game-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.game-actions button{border:0;border-radius:9px;padding:11px 8px;background:#405b46;color:#fff;font-weight:800}
+.game-actions button.danger{background:#874b4b}
+.chat-panel{margin-top:14px;padding:12px;border-radius:12px;background:rgba(8,19,13,.42);border:1px solid rgba(220,245,218,.13)}
+.chat-panel h3{margin:0 0 9px;font-size:15px}
+.chat-log{height:170px;overflow:auto;display:flex;flex-direction:column;gap:7px;padding:8px;background:#09120d66;border-radius:9px;font-size:12px}
+.chat-msg{padding:7px 9px;border-radius:9px;background:#314638;overflow-wrap:anywhere}
+.chat-msg.mine{background:#526a3d;align-self:flex-end;max-width:90%}
+.chat-meta{font-size:10px;color:#d0ddca;margin-bottom:3px}
+.chat-compose{display:grid;grid-template-columns:1fr auto;gap:6px;margin-top:8px}
+.chat-compose input{min-width:0;padding:10px;border-radius:8px;border:1px solid #526b50;background:#26372c;color:white}
+.chat-compose button{border:0;border-radius:8px;padding:0 13px;background:var(--accent);color:#172116;font-weight:800}
+.draw-note{font-size:12px;color:#e5d49b;margin-top:8px;min-height:16px}
 .overlay{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
 .modal{background:#1d2b22;border:1px solid #526b50;border-radius:18px;padding:28px;width:min(390px,100%);text-align:center;box-shadow:0 20px 70px #0009}
 .modal p{color:var(--muted)}
@@ -227,6 +240,16 @@ header{display:flex;align-items:center;justify-content:space-between;padding:16p
 <button class="control-btn" onclick="flipBoard()">⇅ Flip</button>
 <button class="control-btn" onclick="restartGame()">↻ Restart</button>
 </div>
+<div class="game-actions">
+<button id="drawBtn" onclick="offerOrAcceptDraw()">½ Offer draw</button>
+<button class="danger" onclick="resignGame()">⚑ Resign</button>
+</div>
+<div class="draw-note" id="drawNote"></div>
+<div class="chat-panel hidden" id="onlineChatPanel">
+<h3>💬 Match chat</h3>
+<div class="chat-log" id="chatLog" aria-live="polite"><div class="chat-msg">Chat with your opponent here.</div></div>
+<div class="chat-compose"><input id="chatInput" maxlength="250" placeholder="Type a message..." autocomplete="off"><button onclick="sendOnlineChat()">Send</button></div>
+</div>
 <div class="difficulty-note" id="difficultyNote"></div>
 </aside>
 </main>
@@ -277,7 +300,7 @@ let engine=null,engineReady=false,engineStartedAt=0,enginePending=false;
 
 /* ONLINE VARIABLES */
 let onlineRoomCode=null,onlineRole=null,onlineRoomRef=null,onlineListener=null;
-let onlineRoomData=null,onlineMoveList=[],onlineBusy=false;
+let onlineRoomData=null,onlineMoveList=[],onlineBusy=false,onlineChatCache="";
 let queuedPremove=null, lastRenderedPly=0, dragFrom=null, dragMoved=false, dragGhost=null, suppressNextClick=false;
 
 function animatePage(el){
@@ -435,11 +458,14 @@ aiThinking=false;
 gameFinished=false;
 onlineMoveList=[];
 onlineBusy=false;
+onlineChatCache="";
 document.getElementById("home").classList.add("hidden");
 document.getElementById("game").classList.remove("hidden");
 animatePage(document.getElementById("game"));
 document.getElementById("gameOver").classList.add("hidden");
 document.getElementById("gameRoomCard").classList.remove("hidden");
+document.getElementById("onlineChatPanel").classList.remove("hidden");
+document.getElementById("drawNote").textContent="";
 document.getElementById("gameRoomCode").textContent=onlineRoomCode;
 document.getElementById("gameRoomStatus").textContent="Waiting for opponent...";
 document.getElementById("modeLabel").textContent="Online 2 Player";
@@ -461,6 +487,23 @@ onlineRoomData=data;
 const moves=Array.isArray(data.moves)?data.moves:Object.values(data.moves||{});
 if(JSON.stringify(moves)!==JSON.stringify(onlineMoveList)){
 applyOnlineMoves(moves);
+}
+renderOnlineChat(data.chat||{});
+const drawNote=document.getElementById("drawNote");
+const offer=data.drawOfferBy;
+if(offer && offer!==onlineRole && !data.result){
+ drawNote.textContent="Your opponent offered a draw. Press ‘Accept draw’ to agree.";
+ document.getElementById("drawBtn").textContent="✓ Accept draw";
+}else if(offer===onlineRole && !data.result){
+ drawNote.textContent="Draw offer sent. Waiting for your opponent...";
+ document.getElementById("drawBtn").textContent="½ Draw offered";
+}else{
+ drawNote.textContent="";
+ document.getElementById("drawBtn").textContent="½ Offer draw";
+}
+if(data.result && !gameFinished){
+ gameFinished=true; aiThinking=false; clearTimeout(aiTimer);
+ showExternalResult(data.result.title||"Game over",data.result.message||"The game has ended.");
 }
 updateOnlineStatus();
 };
@@ -540,6 +583,7 @@ function detachOnline(){
 if(onlineListener&&onlineRoomRef)onlineRoomRef.off("value",onlineListener);
 const roomCard=document.getElementById("gameRoomCard");
 if(roomCard)roomCard.classList.add("hidden");
+const chatPanel=document.getElementById("onlineChatPanel");if(chatPanel)chatPanel.classList.add("hidden");
 queuedPremove=null;
 onlineListener=null;
 onlineRoomRef=null;
@@ -548,6 +592,76 @@ onlineRole=null;
 onlineRoomData=null;
 onlineMoveList=[];
 onlineBusy=false;
+}
+
+function showExternalResult(title,message){
+ document.getElementById("resultTitle").textContent=title;
+ document.getElementById("resultText").textContent=message;
+ document.getElementById("gameOver").classList.remove("hidden");
+ document.getElementById("statusMain").textContent=title;
+ document.getElementById("statusSub").textContent=message;
+}
+
+async function resignGame(){
+ if(gameFinished)return;
+ const who=mode==="coop"?(game.turn()==="w"?"White":"Black"):"You";
+ if(!confirm(who+" resigns? This will end the game."))return;
+ const winner=mode==="coop"?(game.turn()==="w"?"Black":"White"):(humanColor==="w"?"Black":"White");
+ const result={title:"Resignation",message:winner+" wins by resignation.",by:onlineRole||"local",at:Date.now()};
+ if(mode==="online"){
+  try{await onlineRoomRef.update({result});}catch(err){onlineMessage("Could not send resignation: "+err.message);return;}
+ }
+ gameFinished=true;aiThinking=false;clearTimeout(aiTimer);stopEngine();
+ showExternalResult(result.title,result.message);
+}
+
+async function offerOrAcceptDraw(){
+ if(gameFinished)return;
+ if(mode==="online"){
+  if(!onlineRoomRef||!(onlineRoomData&&onlineRoomData.guestUid)){document.getElementById("drawNote").textContent="Wait for your opponent to join first.";return;}
+  const offer=onlineRoomData.drawOfferBy;
+  try{
+   if(offer && offer!==onlineRole){
+    await onlineRoomRef.update({result:{title:"Draw agreed",message:"The game ended by mutual agreement.",by:"agreement",at:Date.now()},drawOfferBy:null});
+   }else if(offer===onlineRole){
+    document.getElementById("drawNote").textContent="Your draw offer is already waiting.";
+   }else{
+    await onlineRoomRef.update({drawOfferBy:onlineRole,drawOfferedAt:Date.now()});
+   }
+  }catch(err){document.getElementById("drawNote").textContent="Could not send draw offer: "+err.message;}
+  return;
+ }
+ const accepted=confirm("Agree to end this game as a draw?");
+ if(!accepted)return;
+ gameFinished=true;aiThinking=false;clearTimeout(aiTimer);stopEngine();
+ showExternalResult("Draw agreed","The game ended by agreement.");
+}
+
+function renderOnlineChat(chat){
+ const log=document.getElementById("chatLog");if(!log)return;
+ const entries=Array.isArray(chat)?chat:Object.values(chat||{});
+ const signature=JSON.stringify(entries.slice(-50));
+ if(signature===onlineChatCache)return;
+ onlineChatCache=signature;log.innerHTML="";
+ if(!entries.length){const empty=document.createElement("div");empty.className="chat-msg";empty.textContent="No messages yet. Say hello!";log.appendChild(empty);return;}
+ entries.slice(-50).forEach(msg=>{
+  if(!msg||typeof msg.text!=="string")return;
+  const bubble=document.createElement("div");bubble.className="chat-msg"+(msg.sender===onlineRole?" mine":"");
+  const meta=document.createElement("div");meta.className="chat-meta";meta.textContent=(msg.sender===onlineRole?"You":(msg.sender==="host"?"White":"Black"));
+  const body=document.createElement("div");body.textContent=msg.text;
+  bubble.append(meta,body);log.appendChild(bubble);
+ });
+ log.scrollTop=log.scrollHeight;
+}
+
+async function sendOnlineChat(){
+ const input=document.getElementById("chatInput"),text=input.value.trim();
+ if(!text||mode!=="online"||!onlineRoomRef)return;
+ if(!(onlineRoomData&&onlineRoomData.guestUid)){document.getElementById("drawNote").textContent="Your opponent has not joined yet.";return;}
+ try{
+  await onlineRoomRef.child("chat").push({sender:onlineRole,text:text.slice(0,250),at:Date.now()});
+  input.value="";input.focus();
+ }catch(err){document.getElementById("drawNote").textContent="Chat failed: "+err.message;}
 }
 
 function stopEngine(){
@@ -579,6 +693,9 @@ document.getElementById("game").classList.remove("hidden");
 animatePage(document.getElementById("game"));
 document.getElementById("gameOver").classList.add("hidden");
 document.getElementById("gameRoomCard").classList.add("hidden");
+document.getElementById("onlineChatPanel").classList.add("hidden");
+document.getElementById("drawNote").textContent="";
+document.getElementById("drawBtn").textContent="½ Offer draw";
 document.getElementById("modeLabel").textContent=
 mode==="coop"?"Local 2 Player":mode==="stockfish"?"Playing vs ChatGPT":"Playing vs AI";
 document.getElementById("playerInfo").textContent=mode==="coop"?"Both sides are human":"You: "+(humanColor==="w"?"White":"Black")+" · Opponent: "+(aiColor==="w"?"White":"Black");
@@ -892,7 +1009,9 @@ legalTargets=[];
 gameFinished=false;
 document.getElementById("gameOver").classList.add("hidden");
 render();
-onlineRoomRef.child("moves").set([]).catch(err=>onlineMessage("Restart failed: "+err.message));
+onlineRoomRef.update({moves:[],result:null,drawOfferBy:null,drawOfferedAt:null}).catch(err=>onlineMessage("Restart failed: "+err.message));
+document.getElementById("drawNote").textContent="";
+document.getElementById("drawBtn").textContent="½ Offer draw";
 updateOnlineStatus();
 return;
 }
@@ -1048,6 +1167,10 @@ document.getElementById("statusSub").textContent="ChatGPT is thinking...";
 engine.postMessage("position fen "+game.fen());
 engine.postMessage("go movetime 1000");
 }
+document.addEventListener("DOMContentLoaded",()=>{
+ const chatInput=document.getElementById("chatInput");
+ if(chatInput)chatInput.addEventListener("keydown",e=>{if(e.key==="Enter")sendOnlineChat();});
+});
 </script>
 </body>
 </html>
