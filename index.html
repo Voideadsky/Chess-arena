@@ -328,39 +328,58 @@ onlineMessage("Could not create room: "+err.message);
 }
 
 async function joinOnlineRoom(){
-try{
-const code=document.getElementById("joinCode").value.trim().toUpperCase();
-if(!/^[A-HJ-NP-Z2-9]{8}$/.test(code)){
-onlineMessage("Enter a valid 8-character room code.");
-return;
-}
-onlineMessage("Joining room...");
-const user=await authReady;
-const ref=db.ref("rooms/"+code);
-const result=await ref.transaction(room=>{
-if(!room)return;
-if(room.hostUid===user.uid)return;
-if(room.guestUid&&room.guestUid!==user.uid)return;
-room.guestUid=user.uid;
-room.status="playing";
-return room;
-});
-if(!result.committed){
-onlineMessage("Room not found, already full, or you created this room.");
-return;
-}
-onlineRoomCode=code;
-onlineRole="guest";
-onlineRoomRef=ref;
-onlineMoveList=[];
-document.getElementById("createdRoom").classList.add("hidden");
-onlineMessage("Joined room! Starting game...");
-startOnlineGame();
-listenToRoom();
-}catch(err){
-console.error(err);
-onlineMessage("Could not join: "+err.message);
-}
+  try {
+    const code = document.getElementById("joinCode").value.trim().toUpperCase();
+
+    if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) {
+      onlineMessage("Enter a valid 8-character room code.");
+      return;
+    }
+
+    onlineMessage("Checking room...");
+
+    const user = await authReady;
+    const ref = db.ref("rooms/" + code);
+
+    // Read the room directly before trying to join.
+    const snapshot = await ref.once("value");
+    const room = snapshot.val();
+
+    if (!room) {
+      onlineMessage("Room not found. Check the code and try again.");
+      return;
+    }
+
+    if (room.hostUid === user.uid) {
+      onlineMessage("You created this room. Join from another device or browser.");
+      return;
+    }
+
+    if (room.guestUid && room.guestUid !== user.uid) {
+      onlineMessage("This room is already full.");
+      return;
+    }
+
+    // Claim the guest slot. The database rules must allow authenticated writes.
+    await ref.update({
+      guestUid: user.uid,
+      status: "playing"
+    });
+
+    onlineRoomCode = code;
+    onlineRole = "guest";
+    onlineRoomRef = ref;
+    onlineMoveList = [];
+
+    document.getElementById("createdRoom").classList.add("hidden");
+    onlineMessage("Joined room! Starting game...");
+
+    startOnlineGame();
+    listenToRoom();
+  } catch (err) {
+    console.error("Join room error:", err);
+    onlineMessage("Join failed: " + (err.code || "error") + " — " + err.message);
+  }
 }
 
 async function copyRoomCode(){
