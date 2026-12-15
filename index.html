@@ -583,7 +583,7 @@ document.getElementById("modeLabel").textContent=
 mode==="coop"?"Local 2 Player":mode==="stockfish"?"Playing vs ChatGPT":"Playing vs AI";
 document.getElementById("playerInfo").textContent=mode==="coop"?"Both sides are human":"You: "+(humanColor==="w"?"White":"Black")+" · Opponent: "+(aiColor==="w"?"White":"Black");
 document.getElementById("difficultyNote").textContent=
-mode==="stockfish"?"Stockfish engine · Strongest configured strength · 2.5-second minimum move delay.":
+mode==="stockfish"?"Stockfish engine · Strongest configured strength · 1-second move time.":
 mode==="ai"?"AI difficulty: "+["","Easy","Medium","Hard"][difficulty]:"Two players on the same device.";
 render();
 if(mode==="stockfish")startEngine();
@@ -602,8 +602,9 @@ document.getElementById("gameOver").classList.add("hidden");
 }
 
 function boardIsFlipped(){
- const autoFlip = mode === "coop" ? game.turn() === "b" :
-                  mode === "online" ? onlineRole === "guest" : humanColor === "b";
+ // Local 2-player keeps one stable orientation; players can use the Flip button manually.
+ const autoFlip = mode === "online" ? onlineRole === "guest" :
+                  mode === "coop" ? false : humanColor === "b";
  return autoFlip !== flipped;
 }
 function flipBoard(){flipped=!flipped;render()}
@@ -992,7 +993,7 @@ aiThinking=false;
 render();
 checkGameOver();
 if(!gameFinished)executeQueuedPremove();
-},3500+Math.random()*1500);
+},1000);
 }
 
 /* STOCKFISH OPPONENT */
@@ -1008,7 +1009,7 @@ if(game.turn()===aiColor&&!gameFinished)requestEngineMove();
 if(line.startsWith("bestmove")){
 const move=line.split(/\s+/)[1];
 if(!move||move==="(none)")return;
-const wait=Math.max(0,2500-(Date.now()-engineStartedAt));
+const wait=0;
 setTimeout(()=>{
 if(!engine||gameFinished)return;
 const result=game.move({from:move.slice(0,2),to:move.slice(2,4),promotion:move[4]||"q"});
@@ -1045,7 +1046,7 @@ engineStartedAt=Date.now();
 updateInfo();
 document.getElementById("statusSub").textContent="ChatGPT is thinking...";
 engine.postMessage("position fen "+game.fen());
-engine.postMessage("go depth 18");
+engine.postMessage("go movetime 1000");
 }
 </script>
 </body>
